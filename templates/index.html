@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCR 発注書 — 情報抽出</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --primary:       #2563eb;
+      --primary-light: #eff6ff;
+      --primary-border:#bfdbfe;
+      --success:       #16a34a;
+      --success-light: #f0fdf4;
+      --success-border:#bbf7d0;
+      --danger:        #dc2626;
+      --danger-light:  #fef2f2;
+      --text:          #111827;
+      --muted:         #6b7280;
+      --border:        #e5e7eb;
+      --bg:            #f3f4f6;
+      --white:         #ffffff;
+      --radius:        0.5rem;
+      --shadow:        0 1px 3px rgba(0,0,0,.1);
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh; line-height: 1.5;
+    }
+
+    /* Header */
+    .header { background: var(--white); border-bottom: 1px solid var(--border); box-shadow: var(--shadow); padding: .9rem 1.5rem; }
+    .header-inner { max-width: 1000px; margin: 0 auto; display: flex; align-items: center; gap: .75rem; }
+    .header-icon { width: 2.25rem; height: 2.25rem; background: var(--primary); border-radius: var(--radius); display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0; }
+    .header-title { font-size: 1.1rem; font-weight: 700; }
+    .header-sub { font-size: .75rem; color: var(--muted); }
+    .badge { padding: .2rem .6rem; border-radius: 999px; font-size: .7rem; font-weight: 700; background: var(--primary-light); color: var(--primary); border: 1px solid var(--primary-border); margin-left: auto; }
+
+    /* Layout */
+    .main { max-width: 1000px; margin: 1.5rem auto; padding: 0 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+    /* Card */
+    .card { background: var(--white); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+    .card-header { padding: .7rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--bg); font-size: .85rem; font-weight: 600; display: flex; align-items: center; justify-content: space-between; }
+    .card-body { padding: 1.25rem; }
+
+    /* Drop zone */
+    .dz { border: 2px dashed var(--border); border-radius: var(--radius); padding: 2rem 1.5rem; text-align: center; cursor: pointer; transition: border-color .2s, background .2s; position: relative; }
+    .dz:hover, .dz.over { border-color: var(--primary); background: var(--primary-light); }
+    .dz input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    .dz-icon { font-size: 2.25rem; margin-bottom: .5rem; }
+    .dz-title { font-size: .92rem; font-weight: 600; margin-bottom: .2rem; }
+    .dz-title span { color: var(--primary); }
+    .dz-hint { font-size: .76rem; color: var(--muted); }
+
+    /* Preview */
+    .preview { display: none; margin-top: .75rem; align-items: center; gap: .75rem; padding: .65rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+    .preview.on { display: flex; }
+    .preview img { width: 60px; height: 60px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); flex-shrink: 0; }
+    .pdf-icon { width: 60px; height: 60px; background: var(--danger-light); border: 1px solid #fecaca; border-radius: 4px; display: none; align-items: center; justify-content: center; font-size: .65rem; font-weight: 700; color: var(--danger); flex-shrink: 0; }
+    .preview-info { flex: 1; min-width: 0; }
+    .preview-name { font-size: .85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .preview-size { font-size: .75rem; color: var(--muted); }
+    .btn-remove { padding: .2rem .55rem; font-size: .72rem; border: 1px solid var(--border); background: var(--white); border-radius: var(--radius); cursor: pointer; color: var(--danger); flex-shrink: 0; }
+    .btn-remove:hover { background: var(--danger-light); }
+
+    /* Buttons */
+    .submit-row { margin-top: .9rem; display: flex; justify-content: flex-end; }
+    .btn { display: inline-flex; align-items: center; gap: .35rem; padding: .55rem 1.25rem; border: none; border-radius: var(--radius); font-size: .88rem; font-weight: 600; cursor: pointer; transition: opacity .15s; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { opacity: .88; }
+    .btn-sm { padding: .3rem .65rem; font-size: .75rem; border: 1px solid var(--border); background: var(--white); border-radius: var(--radius); cursor: pointer; }
+    .btn-sm:hover { background: var(--bg); }
+
+    /* Error */
+    .error { display: none; padding: .75rem 1rem; background: var(--danger-light); border: 1px solid #fecaca; border-radius: var(--radius); color: var(--danger); font-size: .82rem; margin-top: .75rem; }
+    .error.on { display: block; }
+
+    /* Spinner */
+    .overlay { display: none; position: fixed; inset: 0; background: rgba(17,24,39,.55); z-index: 50; align-items: center; justify-content: center; flex-direction: column; gap: .9rem; }
+    .overlay.on { display: flex; }
+    .spinner { width: 3rem; height: 3rem; border: 4px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .75s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .overlay-text { color: #fff; font-size: .95rem; font-weight: 600; }
+    .overlay-sub { color: rgba(255,255,255,.7); font-size: .78rem; }
+
+    /* Results */
+    .results { display: none; flex-direction: column; gap: 1rem; }
+    .results.on { display: flex; }
+
+    /* Date cards */
+    .dates-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .date-card { padding: .85rem 1.1rem; border-radius: var(--radius); border: 1px solid var(--border); }
+    .date-card.req { background: var(--primary-light); border-color: var(--primary-border); }
+    .date-card.del { background: var(--success-light); border-color: var(--success-border); }
+    .date-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: .25rem; }
+    .date-value { font-size: 1.05rem; font-weight: 700; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .83rem; }
+    thead { background: var(--bg); }
+    th { padding: .55rem .85rem; text-align: left; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border-bottom: 2px solid var(--border); white-space: nowrap; }
+    td { padding: .6rem .85rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--bg); }
+    .rn { color: var(--muted); font-size: .7rem; text-align: center; }
+    .qty { font-weight: 700; color: var(--primary); font-size: .95rem; text-align: right; }
+    .null { color: var(--muted); font-style: italic; font-size: .78rem; }
+
+    /* Footer bar */
+    .footer-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+    .footer-info { font-size: .8rem; color: var(--muted); }
+    .export-btns { display: flex; gap: .5rem; }
+
+    @media (max-width: 600px) {
+      .dates-grid { grid-template-columns: 1fr; }
+      .main { padding: 0 .75rem; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-inner">
+    <div class="header-icon">🗂️</div>
+    <div>
+      <div class="header-title">OCR 発注書 情報抽出</div>
+      <div class="header-sub">Japanese Order Form Extractor</div>
+    </div>
+    <span class="badge">OCR</span>
+  </div>
+</header>
+
+<main class="main">
+
+  <!-- Upload -->
+  <div class="card">
+    <div class="card-header">画像アップロード / Upload Image</div>
+    <div class="card-body">
+      <div class="dz" id="dz">
+        <input type="file" id="fileInput" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf" />
+        <div class="dz-icon">📂</div>
+        <div class="dz-title">ここにドロップ or <span>クリックして選択</span></div>
+        <div class="dz-hint">PNG / JPG / WEBP / GIF / PDF &nbsp;(最大 20 MB)</div>
+      </div>
+
+      <div class="preview" id="preview">
+        <img id="thumb" src="" alt="" />
+        <div class="pdf-icon" id="pdfIcon">PDF</div>
+        <div class="preview-info">
+          <div class="preview-name" id="fname"></div>
+          <div class="preview-size" id="fsize"></div>
+        </div>
+        <button class="btn-remove" id="btnRemove" type="button">✕ 削除</button>
+      </div>
+
+      <div class="error" id="errBox"></div>
+
+      <div class="submit-row">
+        <button class="btn btn-primary" id="btnExtract" disabled type="button">
+          🔍 抽出する / Extract
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div class="results" id="results">
+
+    <!-- Dates -->
+    <div class="card">
+      <div class="card-header">ヘッダー情報</div>
+      <div class="card-body">
+        <div class="dates-grid">
+          <div class="date-card req">
+            <div class="date-label">依頼日 — Request Date</div>
+            <div class="date-value" id="reqDate">—</div>
+          </div>
+          <div class="date-card del">
+            <div class="date-label">納品日 — Delivery Date</div>
+            <div class="date-value" id="delDate">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Items table -->
+    <div class="card">
+      <div class="card-header">
+        <span>商品一覧 / Items</span>
+        <span id="rowCount" style="font-size:.75rem;color:var(--muted)"></span>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>商品コード</th>
+                <th>納品先コード</th>
+                <th>納品先名</th>
+                <th>部所コード</th>
+                <th>商品名</th>
+                <th style="text-align:right">数量</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export -->
+    <div class="card">
+      <div class="card-body">
+        <div class="footer-bar">
+          <div class="footer-info" id="footerInfo"></div>
+          <div class="export-btns">
+            <button class="btn-sm" id="btnJson" type="button">📋 JSON コピー</button>
+            <button class="btn-sm" id="btnCsv"  type="button">⬇️ CSV ダウンロード</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<!-- Spinner -->
+<div class="overlay" id="overlay">
+  <div class="spinner"></div>
+  <div class="overlay-text">が解析中...</div>
+  <div class="overlay-sub">Extracting data — please wait</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const dz         = document.getElementById("dz");
+  const fileInput  = document.getElementById("fileInput");
+  const preview    = document.getElementById("preview");
+  const thumb      = document.getElementById("thumb");
+  const pdfIcon    = document.getElementById("pdfIcon");
+  const fname      = document.getElementById("fname");
+  const fsize      = document.getElementById("fsize");
+  const btnRemove  = document.getElementById("btnRemove");
+  const btnExtract = document.getElementById("btnExtract");
+  const errBox     = document.getElementById("errBox");
+  const overlay    = document.getElementById("overlay");
+  const results    = document.getElementById("results");
+
+  let selectedFile = null;
+  let lastResult   = null;
+
+  /* drag & drop */
+  dz.addEventListener("dragover",  e => { e.preventDefault(); dz.classList.add("over"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+  dz.addEventListener("drop", e => {
+    e.preventDefault(); dz.classList.remove("over");
+    if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files[0]) handleFile(fileInput.files[0]);
+  });
+
+  function handleFile(file) {
+    const ok = ["image/png","image/jpeg","image/gif","image/webp","application/pdf"];
+    if (!ok.includes(file.type) && !/\.(png|jpe?g|gif|webp|pdf)$/i.test(file.name)) {
+      showErr("対応外のファイル形式です。PNG / JPG / WEBP / GIF / PDF のみ。"); return;
+    }
+    if (file.size > 20 * 1024 * 1024) { showErr("20 MB 以下のファイルを選択してください。"); return; }
+    selectedFile = file;
+    hideErr(); hideResults();
+    fname.textContent = file.name;
+    fsize.textContent = fmtBytes(file.size);
+    if (file.type === "application/pdf") {
+      thumb.style.display = "none"; pdfIcon.style.display = "flex";
+    } else {
+      pdfIcon.style.display = "none";
+      const r = new FileReader();
+      r.onload = e => { thumb.src = e.target.result; thumb.style.display = "block"; };
+      r.readAsDataURL(file);
+    }
+    preview.classList.add("on");
+    btnExtract.disabled = false;
+  }
+
+  btnRemove.addEventListener("click", () => {
+    selectedFile = null; fileInput.value = "";
+    preview.classList.remove("on");
+    thumb.style.display = "none"; pdfIcon.style.display = "none";
+    btnExtract.disabled = true;
+    hideErr(); hideResults();
+  });
+
+  /* submit */
+  btnExtract.addEventListener("click", async () => {
+    if (!selectedFile) return;
+    hideErr(); hideResults();
+    overlay.classList.add("on");
+    btnExtract.disabled = true;
+
+    const fd = new FormData();
+    fd.append("file", selectedFile);
+
+    try {
+      const resp = await fetch("/upload", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok || data.error) { showErr(data.error || "サーバーエラーが発生しました。"); return; }
+      lastResult = data;
+      renderResults(data);
+    } catch (e) {
+      showErr("通信エラー: " + e.message);
+    } finally {
+      overlay.classList.remove("on");
+      btnExtract.disabled = false;
+    }
+  });
+
+  /* render */
+  function renderResults(d) {
+    const data  = d.data || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+
+    document.getElementById("reqDate").textContent = data.request_date || "—";
+    document.getElementById("delDate").textContent = data.delivery_date || "—";
+    document.getElementById("rowCount").textContent = `${items.length} 件`;
+    document.getElementById("footerInfo").textContent =
+      `${items.length} rows ·  ${d.elapsed_sec}s`;
+
+    const tbody = document.getElementById("tbody");
+    tbody.innerHTML = "";
+    if (items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:1.5rem;color:var(--muted)">データがありません</td></tr>';
+    } else {
+      items.forEach((item, i) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td class="rn">${i + 1}</td>
+          <td>${v(item.product_code)}</td>
+          <td>${v(item.delivery_destination_code)}</td>
+          <td>${v(item.delivery_destination_name)}</td>
+          <td>${v(item.department_code)}</td>
+          <td>${v(item.product_name)}</td>
+          <td class="qty">${v(item.quantity)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    results.classList.add("on");
+    results.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function v(val) {
+    return (val == null || val === "") ? '<span class="null">—</span>' : esc(String(val));
+  }
+
+  /* export */
+  document.getElementById("btnJson").addEventListener("click", () => {
+    if (!lastResult) return;
+    navigator.clipboard.writeText(JSON.stringify(lastResult, null, 2)).then(() => {
+      const b = document.getElementById("btnJson");
+      b.textContent = "✓ Copied";
+      setTimeout(() => { b.textContent = "📋 JSON コピー"; }, 2000);
+    });
+  });
+
+  document.getElementById("btnCsv").addEventListener("click", () => {
+    if (!lastResult) return;
+    const d = lastResult.data || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    const rows = [
+      ["依頼日","納品日","商品コード","納品先コード","納品先名","部所コード","商品名","数量"],
+      ...items.map(i => [
+        d.request_date || "", d.delivery_date || "",
+        i.product_code || "", i.delivery_destination_code || "",
+        i.delivery_destination_name || "", i.department_code || "",
+        i.product_name || "", i.quantity || "",
+      ])
+    ];
+    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "ocr_result.csv";
+    a.click();
+  });
+
+  function esc(s) {
+    return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+  function fmtBytes(b) {
+    if (b < 1024) return b + " B";
+    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+    return (b / 1048576).toFixed(1) + " MB";
+  }
+  function showErr(msg) { errBox.textContent = msg; errBox.classList.add("on"); }
+  function hideErr()    { errBox.classList.remove("on"); }
+  function hideResults(){ results.classList.remove("on"); lastResult = null; }
+})();
+</script>
+</body>
+</html>
